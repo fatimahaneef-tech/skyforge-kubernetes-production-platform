@@ -1,0 +1,5 @@
+bucket         = "your-org-terraform-state"
+key            = "skyforge/dev/terraform.tfstate"
+region         = "eu-west-1"
+dynamodb_table = "terraform-locks"
+encrypt        = true

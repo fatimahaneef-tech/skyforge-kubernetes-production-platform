@@ -1,0 +1,68 @@
+# SLO: orders-api availability 99.9% over 30 days (error budget 0.1%).
+# Multi-window, multi-burn-rate alerts as in the Google SRE Workbook.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: skyforge-slo
+  namespace: monitoring
+  labels: { release: kube-prometheus-stack }
+spec:
+  groups:
+    - name: skyforge-sli
+      interval: 30s
+      rules:
+        - record: skyforge:orders_api_errors:ratio_rate5m
+          expr: |
+            sum(rate(http_requests_total{job="orders-api",status=~"5.."}[5m]))
+            / sum(rate(http_requests_total{job="orders-api"}[5m]))
+        - record: skyforge:orders_api_errors:ratio_rate1h
+          expr: |
+            sum(rate(http_requests_total{job="orders-api",status=~"5.."}[1h]))
+            / sum(rate(http_requests_total{job="orders-api"}[1h]))
+        - record: skyforge:orders_api_errors:ratio_rate6h
+          expr: |
+            sum(rate(http_requests_total{job="orders-api",status=~"5.."}[6h]))
+            / sum(rate(http_requests_total{job="orders-api"}[6h]))
+        - record: skyforge:orders_api_latency:p95_5m
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="orders-api"}[5m])))
+    - name: skyforge-alerts
+      rules:
+        - alert: OrdersApiErrorBudgetFastBurn
+          expr: |
+            skyforge:orders_api_errors:ratio_rate1h > (14.4 * 0.001)
+            and skyforge:orders_api_errors:ratio_rate5m > (14.4 * 0.001)
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "orders-api is burning its 30-day error budget 14x too fast"
+            runbook_url: https://github.com/your-org/skyforge/blob/main/docs/runbook.md#ordersapierrorbudgetfastburn
+        - alert: OrdersApiErrorBudgetSlowBurn
+          expr: |
+            skyforge:orders_api_errors:ratio_rate6h > (6 * 0.001)
+            and skyforge:orders_api_errors:ratio_rate1h > (6 * 0.001)
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "orders-api error budget burning 6x too fast"
+            runbook_url: https://github.com/your-org/skyforge/blob/main/docs/runbook.md#ordersapierrorbudgetslowburn
+        - alert: OrdersApiHighLatency
+          expr: skyforge:orders_api_latency:p95_5m > 0.3
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "orders-api p95 latency above 300 ms"
+            runbook_url: https://github.com/your-org/skyforge/blob/main/docs/runbook.md#ordersapihighlatency
+        - alert: OrderQueueBacklog
+          expr: max(orders_queue_depth) > 500
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "More than 500 orders waiting; KEDA should be scaling workers"
+            runbook_url: https://github.com/your-org/skyforge/blob/main/docs/runbook.md#orderqueuebacklog
+        - alert: PodCrashLooping
+          expr: increase(kube_pod_container_status_restarts_total{namespace=~"skyforge-.*"}[15m]) > 3
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} restarted more than 3 times in 15 minutes"
+            runbook_url: https://github.com/your-org/skyforge/blob/main/docs/runbook.md#podcrashlooping

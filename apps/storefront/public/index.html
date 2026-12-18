@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyforge Shop</title>
+<style>
+  :root { --bg:#0B1020; --panel:#131A2E; --line:#243050; --ink:#E8ECF6; --muted:#9AA6C4; --accent:#5B8CFF; --ok:#39D98A; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:Inter, system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:32px 40px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; }
+  h1 { margin:0; font-size:24px; } .tag { color:var(--muted); font-size:14px; }
+  main { display:grid; grid-template-columns:2fr 1fr; gap:32px; padding:32px 40px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:20px; }
+  .card h3 { margin:0 0 6px; font-size:16px; } .price { color:var(--accent); font-weight:700; }
+  button { margin-top:12px; width:100%; border:0; border-radius:10px; padding:10px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; font-size:14px; } td, th { padding:8px 6px; border-bottom:1px solid var(--line); text-align:left; }
+  .queued { color:#FFC857; } .fulfilled { color:var(--ok); }
+</style>
+</head>
+<body>
+<header><div><h1>Skyforge Shop</h1><div class="tag">Demo workload for the Skyforge EKS GitOps platform</div></div><div class="tag" id="meta">connecting…</div></header>
+<main>
+  <section><div class="grid" id="products"></div></section>
+  <section class="card"><h3>Recent orders</h3><table><thead><tr><th>Order</th><th>Total</th><th>Status</th></tr></thead><tbody id="orders"></tbody></table></section>
+</main>
+<script>
+const products = [
+  { sku:"kube-mug", name:"Kubernetes Mug", price:14 },
+  { sku:"argo-hoodie", name:"GitOps Hoodie", price:49 },
+  { sku:"helm-cap", name:"Helmsman Cap", price:22 },
+  { sku:"sre-stickers", name:"SRE Sticker Pack", price:6 }
+];
+const el = document.getElementById("products");
+products.forEach(p => {
+  const c = document.createElement("div"); c.className = "card";
+  c.innerHTML = `<h3>${p.name}</h3><div class="price">$${p.price}</div><button>Buy now</button>`;
+  c.querySelector("button").onclick = () => order(p);
+  el.appendChild(c);
+});
+async function order(p) {
+  await fetch("/api/orders", { method:"POST", headers:{ "Content-Type":"application/json" },
+    body: JSON.stringify({ customer:"web-" + Math.random().toString(36).slice(2,7), items:[{ sku:p.sku, qty:1, price:p.price }] }) });
+  refresh();
+}
+async function refresh() {
+  try {
+    const r = await (await fetch("/api/orders?limit=8")).json();
+    document.getElementById("meta").textContent = `api ${r.version} · queue depth ${r.queue_depth}`;
+    document.getElementById("orders").innerHTML = r.orders.map(o =>
+      `<tr><td>${o.id}</td><td>$${o.total}</td><td class="${o.status}">${o.status}</td></tr>`).join("");
+  } catch (e) { document.getElementById("meta").textContent = "api unavailable"; }
+}
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

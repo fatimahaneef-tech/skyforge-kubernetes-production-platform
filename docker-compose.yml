@@ -1,0 +1,19 @@
+# Fast inner loop without Kubernetes: docker compose up --build, then open http://localhost:8080
+services:
+  redis:
+    image: redis:7.4-alpine
+  orders-api:
+    build: apps/orders-api
+    environment: { REDIS_URL: "redis://redis:6379/0", SERVICE_VERSION: compose }
+    depends_on: [redis]
+  order-worker:
+    build: apps/order-worker
+    environment: { REDIS_URL: "redis://redis:6379/0" }
+    depends_on: [redis]
+  storefront:
+    build: apps/storefront
+  gateway:
+    image: nginx:1.27-alpine
+    ports: ["8080:80"]
+    volumes: ["./local/compose-gateway.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on: [storefront, orders-api]

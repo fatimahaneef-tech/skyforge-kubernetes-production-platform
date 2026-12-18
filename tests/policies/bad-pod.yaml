@@ -1,0 +1,10 @@
+# Deliberately non-compliant: latest tag, no resources, no probes, runs as root.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bad-pod
+  namespace: skyforge-dev
+spec:
+  containers:
+    - name: app
+      image: nginx:latest

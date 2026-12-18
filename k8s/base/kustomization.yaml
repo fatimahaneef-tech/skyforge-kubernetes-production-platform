@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: skyforge
+    includeSelectors: false
+resources:
+  - serviceaccounts.yaml
+  - configmap.yaml
+  - storefront.yaml
+  - orders-api.yaml
+  - order-worker.yaml
+  - ingress.yaml
+  - networkpolicies.yaml
+  - monitoring.yaml
+images:
+  - name: skyforge/storefront
+    newName: ghcr.io/your-org/skyforge-storefront
+    newTag: 1.0.0
+  - name: skyforge/orders-api
+    newName: ghcr.io/your-org/skyforge-orders-api
+    newTag: 1.0.0
+  - name: skyforge/order-worker
+    newName: ghcr.io/your-org/skyforge-order-worker
+    newTag: 1.0.0

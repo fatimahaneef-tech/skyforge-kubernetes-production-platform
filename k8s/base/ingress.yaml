@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: skyforge
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [skyforge.example.com]
+      secretName: skyforge-tls
+  rules:
+    - host: skyforge.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: orders-api, port: { name: http } } }
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: storefront, port: { name: http } } }

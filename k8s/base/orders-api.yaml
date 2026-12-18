@@ -1,0 +1,130 @@
+# orders-api ships with Argo Rollouts: 20% -> 50% -> 100% canary, gated by a Prometheus success-rate analysis.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: orders-api
+  labels: { app.kubernetes.io/name: orders-api, app.kubernetes.io/component: api }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app.kubernetes.io/name: orders-api }
+  strategy:
+    canary:
+      stableService: orders-api
+      canaryService: orders-api-canary
+      trafficRouting:
+        nginx:
+          stableIngress: skyforge
+      analysis:
+        templates: [{ templateName: success-rate }]
+        startingStep: 1
+        args: [{ name: service, value: orders-api-canary }]
+      steps:
+        - setWeight: 20
+        - pause: { duration: 2m }
+        - setWeight: 50
+        - pause: { duration: 3m }
+        - setWeight: 100
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: orders-api, app.kubernetes.io/component: api }
+    spec:
+      serviceAccountName: orders-api
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: { app.kubernetes.io/name: orders-api } }
+      containers:
+        - name: orders-api
+          image: skyforge/orders-api
+          ports: [{ name: http, containerPort: 8000 }]
+          envFrom: [{ configMapRef: { name: skyforge-config } }]
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-auth, key: redis-password } }
+            - name: REDIS_URL
+              value: redis://:$(REDIS_PASSWORD)@$(REDIS_HOST):6379/0
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          startupProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 2, failureThreshold: 30 }
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-api
+  labels: { app.kubernetes.io/name: orders-api }
+spec:
+  selector: { app.kubernetes.io/name: orders-api }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-api-canary
+  labels: { app.kubernetes.io/name: orders-api, skyforge.io/track: canary }
+spec:
+  selector: { app.kubernetes.io/name: orders-api }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: success-rate
+spec:
+  args:
+    - name: service
+  metrics:
+    - name: success-rate
+      interval: 1m
+      count: 3
+      successCondition: result[0] >= 0.99
+      failureLimit: 1
+      provider:
+        prometheus:
+          address: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+          query: |
+            sum(rate(http_requests_total{service="{{args.service}}",status!~"5.."}[2m]))
+            /
+            sum(rate(http_requests_total{service="{{args.service}}"}[2m]))
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orders-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: orders-api }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: orders-api
+spec:
+  scaleTargetRef: { apiVersion: argoproj.io/v1alpha1, kind: Rollout, name: orders-api }
+  minReplicas: 2
+  maxReplicas: 10
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 300 }
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 65 } }

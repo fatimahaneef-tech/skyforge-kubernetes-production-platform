@@ -1,0 +1,17 @@
+grafana:
+  adminPassword: ""            # set from a Secret; never commit it
+  sidecar:
+    dashboards: { enabled: true, label: grafana_dashboard, searchNamespace: ALL }
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    ruleSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec: { storageClassName: gp3, accessModes: [ReadWriteOnce], resources: { requests: { storage: 50Gi } } }
+alertmanager:
+  config:
+    route: { receiver: slack, group_by: [alertname, namespace] }
+    receivers:
+      - name: slack   # webhook URL injected by External Secrets

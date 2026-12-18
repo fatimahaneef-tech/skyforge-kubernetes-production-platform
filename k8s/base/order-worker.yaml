@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-worker
+  labels: { app.kubernetes.io/name: order-worker, app.kubernetes.io/component: worker }
+spec:
+  replicas: 1  # KEDA owns the replica count after the first sync
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app.kubernetes.io/name: order-worker }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: order-worker, app.kubernetes.io/component: worker }
+    spec:
+      serviceAccountName: order-worker
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30  # worker finishes the order in hand on SIGTERM
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: order-worker
+          image: skyforge/order-worker
+          ports: [{ name: metrics, containerPort: 9100 }]
+          envFrom: [{ configMapRef: { name: skyforge-config } }]
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-auth, key: redis-password } }
+            - name: REDIS_URL
+              value: redis://:$(REDIS_PASSWORD)@$(REDIS_HOST):6379/0
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          readinessProbe: { tcpSocket: { port: metrics }, periodSeconds: 10 }
+          livenessProbe: { tcpSocket: { port: metrics }, periodSeconds: 20 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-worker-metrics
+  labels: { app.kubernetes.io/name: order-worker }
+spec:
+  selector: { app.kubernetes.io/name: order-worker }
+  ports: [{ name: metrics, port: 9100, targetPort: metrics }]
+---
+# Event-driven autoscaling: one worker per 20 queued orders, scale to zero when idle.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: order-worker
+spec:
+  scaleTargetRef: { name: order-worker }
+  minReplicaCount: 0
+  maxReplicaCount: 20
+  pollingInterval: 10
+  cooldownPeriod: 120
+  triggers:
+    - type: redis
+      metadata:
+        address: redis-master:6379
+        listName: orders:queue
+        listLength: "20"
+      authenticationRef: { name: redis-auth }
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: redis-auth
+spec:
+  secretTargetRef:
+    - { parameter: password, name: redis-auth, key: redis-password }

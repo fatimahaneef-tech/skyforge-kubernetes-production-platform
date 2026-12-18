@@ -1,0 +1,60 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: skyforge-prod
+resources:
+  - namespace.yaml
+  - external-secret.yaml
+  - ../../base
+labels:
+  - pairs: { skyforge.io/env: prod }
+    includeSelectors: false
+images:  # bumped by CI through a reviewed pull request
+  - name: skyforge/storefront
+    newName: ghcr.io/your-org/skyforge-storefront
+    newTag: 1.0.0
+  - name: skyforge/orders-api
+    newName: ghcr.io/your-org/skyforge-orders-api
+    newTag: 1.0.0
+  - name: skyforge/order-worker
+    newName: ghcr.io/your-org/skyforge-order-worker
+    newTag: 1.0.0
+patches:
+  - target: { kind: Deployment, name: storefront }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+  - target: { kind: Rollout, name: orders-api }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 250m, memory: 256Mi }, limits: { memory: 512Mi } }
+  - target: { kind: HorizontalPodAutoscaler, name: orders-api }
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 20
+  - target: { kind: HorizontalPodAutoscaler, name: storefront }
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+  - target: { kind: PodDisruptionBudget }
+    patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 2
+  - target: { kind: ScaledObject, name: order-worker }
+    patch: |-
+      - op: replace
+        path: /spec/minReplicaCount
+        value: 1
+      - op: replace
+        path: /spec/maxReplicaCount
+        value: 30

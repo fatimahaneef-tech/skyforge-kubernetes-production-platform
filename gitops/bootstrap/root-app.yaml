@@ -1,0 +1,18 @@
+# App of apps: the only object applied by hand (Terraform applies it for you).
+# Everything else in the cluster is reconciled from Git by Argo CD.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-org/skyforge.git
+    targetRevision: main
+    path: gitops/argocd
+    directory: { recurse: true }
+  destination: { server: https://kubernetes.default.svc, namespace: argocd }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

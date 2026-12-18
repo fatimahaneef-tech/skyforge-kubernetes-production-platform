@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: orders-api
+  labels: { release: kube-prometheus-stack }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: orders-api }
+  endpoints:
+    - { port: http, path: /metrics, interval: 15s }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: order-worker
+  labels: { release: kube-prometheus-stack }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: order-worker }
+  endpoints:
+    - { port: metrics, path: /metrics, interval: 15s }

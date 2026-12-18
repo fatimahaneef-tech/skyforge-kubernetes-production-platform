@@ -1,0 +1,10 @@
+controller:
+  replicaCount: 2
+  metrics: { enabled: true, serviceMonitor: { enabled: true, additionalLabels: { release: kube-prometheus-stack } } }
+  service:
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-type: external
+      service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+      service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+  podDisruptionBudget: { enabled: true, minAvailable: 1 }
+  resources: { requests: { cpu: 100m, memory: 128Mi } }

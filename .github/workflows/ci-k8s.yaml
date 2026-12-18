@@ -1,0 +1,42 @@
+name: ci-k8s
+
+on:
+  pull_request:
+    paths: ["k8s/**", "platform/**", "gitops/**", "tests/policies/**"]
+  push:
+    branches: [main]
+    paths: ["k8s/**", "platform/**", "gitops/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: imranismail/setup-kustomize@v2
+      - name: Install kubeconform and kyverno CLI
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz -C /usr/local/bin kubeconform
+          curl -sSL https://github.com/kyverno/kyverno/releases/download/v1.12.5/kyverno-cli_v1.12.5_linux_x86_64.tar.gz | tar xz -C /usr/local/bin kyverno
+      - name: Render overlays
+        run: |
+          mkdir -p rendered
+          for env in dev prod; do kustomize build "k8s/overlays/${env}" > "rendered/${env}.yaml"; done
+          for dir in platform/kyverno-policies platform/observability; do kustomize build "$dir" > "rendered/$(basename "$dir").yaml"; done
+      - name: Schema validation (Kubernetes + CRDs)
+        run: |
+          kubeconform -strict -summary -kubernetes-version 1.31.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered/*.yaml platform/karpenter/*.yaml platform/cluster-config/*.yaml gitops/bootstrap/*.yaml gitops/argocd
+      - name: Policy check (workloads must pass, a bad pod must fail)
+        run: |
+          mapfile -t POLICIES < <(grep -L verify-image-signatures platform/kyverno-policies/*.yaml | grep -v kustomization)
+          kyverno apply "${POLICIES[@]}" --resource rendered/dev.yaml --resource rendered/prod.yaml \
+            --values-file tests/policies/values.yaml
+          if kyverno apply "${POLICIES[@]}" --resource tests/policies/bad-pod.yaml \
+               --values-file tests/policies/values.yaml; then
+            echo "bad pod was admitted" && exit 1
+          fi

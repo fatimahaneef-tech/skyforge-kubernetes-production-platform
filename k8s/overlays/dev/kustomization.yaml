@@ -1,0 +1,53 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: skyforge-dev
+resources:
+  - namespace.yaml
+  - ../../base
+labels:
+  - pairs: { skyforge.io/env: dev }
+    includeSelectors: false
+# Dev only: a throwaway Redis password. Prod reads it from AWS Secrets Manager (see overlays/prod).
+secretGenerator:
+  - name: redis-auth
+    literals: [redis-password=dev-only-not-a-secret]
+    options: { disableNameSuffixHash: true }
+images:
+  - name: skyforge/storefront
+    newName: ghcr.io/your-org/skyforge-storefront
+    newTag: 1.0.0
+  - name: skyforge/orders-api
+    newName: ghcr.io/your-org/skyforge-orders-api
+    newTag: 1.0.0
+  - name: skyforge/order-worker
+    newName: ghcr.io/your-org/skyforge-order-worker
+    newTag: 1.0.0
+patches:
+  - target: { kind: HorizontalPodAutoscaler }
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3
+  - target: { kind: PodDisruptionBudget }
+    patch: |-
+      - op: remove
+        path: /spec/minAvailable
+      - op: add
+        path: /spec/maxUnavailable
+        value: 1
+  - target: { kind: Ingress, name: skyforge }
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: skyforge-dev.example.com
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: skyforge-dev.example.com
+  - target: { kind: ConfigMap, name: skyforge-config }
+    patch: |-
+      - op: replace
+        path: /data/LOG_LEVEL
+        value: DEBUG

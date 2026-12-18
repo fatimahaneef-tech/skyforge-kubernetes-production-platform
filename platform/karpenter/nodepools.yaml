@@ -1,0 +1,44 @@
+# Cost-first compute: Graviton (arm64) and x86, Spot preferred, On-Demand as fallback,
+# consolidated automatically when nodes are empty or under-used.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: general
+spec:
+  template:
+    metadata:
+      labels: { skyforge.io/pool: general }
+    spec:
+      nodeClassRef: { group: karpenter.k8s.aws, kind: EC2NodeClass, name: default }
+      expireAfter: 720h
+      requirements:
+        - { key: kubernetes.io/arch, operator: In, values: [arm64, amd64] }
+        - { key: karpenter.sh/capacity-type, operator: In, values: [spot, on-demand] }
+        - { key: karpenter.k8s.aws/instance-category, operator: In, values: [c, m, r] }
+        - { key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["5"] }
+        - { key: karpenter.k8s.aws/instance-size, operator: NotIn, values: [metal, 24xlarge, 32xlarge, 48xlarge] }
+  limits: { cpu: "200", memory: 800Gi }
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 1m
+    budgets:
+      - nodes: "10%"
+---
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: default
+spec:
+  amiSelectorTerms:
+    - alias: al2023@latest
+  role: KarpenterNodeRole-skyforge
+  subnetSelectorTerms:
+    - tags: { karpenter.sh/discovery: skyforge }
+  securityGroupSelectorTerms:
+    - tags: { karpenter.sh/discovery: skyforge }
+  metadataOptions:
+    httpTokens: required
+    httpPutResponseHopLimit: 1
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs: { volumeSize: 50Gi, volumeType: gp3, encrypted: true }

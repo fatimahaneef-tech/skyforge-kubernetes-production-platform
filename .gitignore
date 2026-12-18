@@ -1,0 +1,9 @@
+rendered/
+.terraform/
+*.tfstate*
+*.tfplan
+tfplan
+__pycache__/
+.pytest_cache/
+.venv/
+envs/*.backend.hcl

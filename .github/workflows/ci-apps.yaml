@@ -1,0 +1,146 @@
+name: ci-apps
+
+on:
+  pull_request:
+    paths: ["apps/**"]
+  push:
+    branches: [main]
+    paths: ["apps/**"]
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [orders-api, order-worker]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Unit tests
+        working-directory: apps/${{ matrix.service }}
+        run: |
+          pip install -r requirements-dev.txt
+          pytest -q
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write          # keyless cosign signing
+      security-events: write   # upload Trivy SARIF
+    strategy:
+      matrix:
+        service: [storefront, orders-api, order-worker]
+    outputs:
+      tag: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: apps/${{ matrix.service }}/Dockerfile
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/skyforge-${{ matrix.service }}
+          tags: type=sha,format=short,prefix=
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/${{ matrix.service }}
+          platforms: linux/amd64,linux/arm64   # Graviton nodes are the cheapest in the pool
+          push: ${{ github.event_name == 'push' }}
+          load: ${{ github.event_name != 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      - name: Scan image (fail on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/skyforge-${{ matrix.service }}:${{ steps.meta.outputs.version }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: sarif
+          output: trivy.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-${{ matrix.service }}
+      - uses: sigstore/cosign-installer@v3
+        if: github.event_name == 'push'
+      - name: Sign image (keyless, GitHub OIDC)
+        if: github.event_name == 'push'
+        run: cosign sign --yes "${REGISTRY}/skyforge-${{ matrix.service }}@${{ steps.build.outputs.digest }}"
+
+  promote-dev:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: imranismail/setup-kustomize@v2
+      - name: Bump image tags in the dev overlay (Argo CD deploys it)
+        working-directory: k8s/overlays/dev
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          for svc in storefront orders-api order-worker; do
+            kustomize edit set image "skyforge/${svc}=${REGISTRY}/skyforge-${svc}:${TAG}"
+          done
+      - name: Commit
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          git config user.name "skyforge-bot"
+          git config user.email "skyforge-bot@users.noreply.github.com"
+          git commit -am "deploy(dev): images ${TAG}" && git push || echo "nothing to deploy"
+
+  promote-prod-pr:
+    if: github.event_name == 'push'
+    needs: [build, promote-dev]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: imranismail/setup-kustomize@v2
+      - name: Bump image tags in the prod overlay
+        working-directory: k8s/overlays/prod
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          for svc in storefront orders-api order-worker; do
+            kustomize edit set image "skyforge/${svc}=${REGISTRY}/skyforge-${svc}:${TAG}"
+          done
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: promote/prod-${{ needs.build.outputs.tag }}
+          title: "deploy(prod): images ${{ needs.build.outputs.tag }}"
+          body: "Promotes the images already running in dev. Merge to roll out with a canary in prod."
+          labels: promotion

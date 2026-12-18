@@ -1,0 +1,23 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/title: Disallow the latest tag
+    policies.kyverno.io/category: Supply Chain
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-pinned-tag
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector: { matchExpressions: [{ key: skyforge.io/env, operator: Exists }] }
+      validate:
+        message: "Images must use a pinned tag or digest, never ':latest'."
+        pattern:
+          spec:
+            containers:
+              - image: "!*:latest & *:*"

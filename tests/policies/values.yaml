@@ -1,0 +1,9 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Value
+metadata:
+  name: namespace-labels
+namespaceSelector:
+  - name: skyforge-dev
+    labels: { skyforge.io/env: dev }
+  - name: skyforge-prod
+    labels: { skyforge.io/env: prod, skyforge.io/verify-images: "true" }

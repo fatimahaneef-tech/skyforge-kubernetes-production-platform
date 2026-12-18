@@ -1,0 +1,10 @@
+architecture: replication
+auth: { existingSecret: redis-auth, existingSecretPasswordKey: redis-password }
+sentinel: { enabled: true }
+master:
+  persistence: { enabled: true, storageClass: gp3, size: 8Gi }
+  resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { memory: 1Gi } }
+replica:
+  replicaCount: 2
+  persistence: { enabled: true, storageClass: gp3, size: 8Gi }
+metrics: { enabled: true, serviceMonitor: { enabled: true, additionalLabels: { release: kube-prometheus-stack } } }

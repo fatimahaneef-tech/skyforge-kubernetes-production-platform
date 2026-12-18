@@ -1,0 +1,68 @@
+# One ApplicationSet renders an Argo CD Application per environment overlay.
+# dev auto-deploys every merge to main; prod changes arrive as reviewed image-bump pull requests.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: skyforge
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: [missingkey=error]
+  generators:
+    - list:
+        elements:
+          - { env: dev }
+          - { env: prod }
+  template:
+    metadata:
+      name: "skyforge-{{.env}}"
+      annotations: { argocd.argoproj.io/sync-wave: "0" }
+    spec:
+      project: skyforge
+      source:
+        repoURL: https://github.com/your-org/skyforge.git
+        targetRevision: main
+        path: "k8s/overlays/{{.env}}"
+      destination: { server: https://kubernetes.default.svc, namespace: "skyforge-{{.env}}" }
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        syncOptions: [ServerSideApply=true]
+        retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          name: order-worker
+          jsonPointers: [/spec/replicas]  # owned by KEDA
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: skyforge-redis
+  namespace: argocd
+spec:
+  goTemplate: true
+  generators:
+    - list:
+        elements:
+          - { env: dev }
+          - { env: prod }
+  template:
+    metadata:
+      name: "redis-{{.env}}"
+      annotations: { argocd.argoproj.io/sync-wave: "-1" }
+    spec:
+      project: skyforge
+      sources:
+        - repoURL: registry-1.docker.io/bitnamicharts
+          chart: redis
+          targetRevision: 20.6.0
+          helm:
+            releaseName: redis
+            valueFiles: ["$values/gitops/values/redis-{{.env}}.yaml"]
+        - repoURL: https://github.com/your-org/skyforge.git
+          targetRevision: main
+          ref: values
+      destination: { server: https://kubernetes.default.svc, namespace: "skyforge-{{.env}}" }
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        syncOptions: [CreateNamespace=true]

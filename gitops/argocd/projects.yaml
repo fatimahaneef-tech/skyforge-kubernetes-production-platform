@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations: { argocd.argoproj.io/sync-wave: "-10" }
+spec:
+  description: Cluster add-ons owned by the platform team
+  sourceRepos: ["*"]
+  destinations: [{ server: https://kubernetes.default.svc, namespace: "*" }]
+  clusterResourceWhitelist: [{ group: "*", kind: "*" }]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: skyforge
+  namespace: argocd
+  annotations: { argocd.argoproj.io/sync-wave: "-10" }
+spec:
+  description: Product workloads; restricted to their own namespaces and repo
+  sourceRepos: [https://github.com/your-org/skyforge.git, registry-1.docker.io/bitnamicharts]
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: skyforge-dev }
+    - { server: https://kubernetes.default.svc, namespace: skyforge-prod }
+  clusterResourceWhitelist: [{ group: "", kind: Namespace }]
+  namespaceResourceBlacklist:
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }

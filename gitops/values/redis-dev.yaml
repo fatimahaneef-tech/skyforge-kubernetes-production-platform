@@ -1,0 +1,6 @@
+architecture: standalone
+auth: { existingSecret: redis-auth, existingSecretPasswordKey: redis-password }
+master:
+  persistence: { enabled: false }
+  resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
+metrics: { enabled: true, serviceMonitor: { enabled: true, additionalLabels: { release: kube-prometheus-stack } } }
